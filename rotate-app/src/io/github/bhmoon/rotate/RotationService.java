@@ -13,10 +13,12 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.OrientationEventListener;
 import android.view.Surface;
@@ -32,7 +34,8 @@ import android.view.WindowManager;
  * user allowed the 180-degree flip, in which case the tilt is tracked here and
  * the flip is applied only while the phone is held upside down. With permission
  * to modify system settings that flip changes the locked rotation itself, which
- * avoids the overlay and the "displaying over other apps" notification.
+ * avoids the overlay and the "displaying over other apps" notification. Phones
+ * that ignore a locked rotation of 180 degrees fall back to the overlay.
  */
 public class RotationService extends Service {
     private static final String CHANNEL = "rotation";
@@ -41,6 +44,7 @@ public class RotationService extends Service {
     private static final String STATE = "state";
     private static final String BEFORE_FLIP = "rotationBeforeFlip";
     private static final long SETTLE_MS = 300;
+    private static final long CHECK_MS = 1000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private View overlay;
@@ -48,10 +52,20 @@ public class RotationService extends Service {
     private boolean tracking;
     private boolean upsideDown;
     private boolean pendingUpsideDown;
+    private boolean useOverlay;
 
     private final Runnable applyTilt = () -> {
         upsideDown = pendingUpsideDown;
         update();
+    };
+
+    /** Runs shortly after the locked rotation was changed, to see if the screen followed. */
+    private final Runnable checkFlip = () -> {
+        Display d = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        if (d.getRotation() != Surface.ROTATION_180) {
+            useOverlay = true;
+            update();
+        }
     };
 
     private final ContentObserver lockSetting = new ContentObserver(handler) {
@@ -67,8 +81,8 @@ public class RotationService extends Service {
         public void onReceive(Context c, Intent intent) {
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
                 track(false);
+                endFlip();
                 hide();
-                restoreLockedRotation();
             } else {
                 update();
             }
@@ -128,19 +142,27 @@ public class RotationService extends Service {
         track(flipAllowed && mode != Modes.FLIPPED);
 
         if (active && !locked) {
-            restoreLockedRotation();
+            endFlip();
             show(mode);
         } else if (flipAllowed && (mode == Modes.FLIPPED || upsideDown)) {
-            if (Settings.System.canWrite(this)) {
+            if (Settings.System.canWrite(this) && !useOverlay) {
                 hide();
                 flipLockedRotation();
+                handler.removeCallbacks(checkFlip);
+                handler.postDelayed(checkFlip, CHECK_MS);
             } else {
                 show(Modes.FLIPPED);
             }
         } else {
+            endFlip();
             hide();
-            restoreLockedRotation();
         }
+    }
+
+    private void endFlip() {
+        handler.removeCallbacks(checkFlip);
+        useOverlay = false;
+        restoreLockedRotation();
     }
 
     private int lockedRotation() {
@@ -258,8 +280,8 @@ public class RotationService extends Service {
         unregisterReceiver(lockReceiver);
         getContentResolver().unregisterContentObserver(lockSetting);
         track(false);
+        endFlip();
         hide();
-        restoreLockedRotation();
         super.onDestroy();
     }
 
