@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -21,6 +22,7 @@ public class MainActivity extends Activity
         implements SharedPreferences.OnSharedPreferenceChangeListener {
     private RadioGroup group;
     private View permissionBox;
+    private CheckBox flipWhenLocked;
     private SharedPreferences prefs;
 
     @Override
@@ -60,6 +62,19 @@ public class MainActivity extends Activity
                     RadioGroup.LayoutParams.MATCH_PARENT, RadioGroup.LayoutParams.WRAP_CONTENT));
         }
         root.addView(group);
+
+        flipWhenLocked = new CheckBox(this);
+        flipWhenLocked.setText("회전 잠금 중에도 180° 뒤집기 허용");
+        flipWhenLocked.setTextSize(18);
+        flipWhenLocked.setMinHeight(dp(56));
+        flipWhenLocked.setSaveEnabled(false);
+        flipWhenLocked.setOnClickListener(v -> {
+            Modes.saveFlipWhenLocked(this, flipWhenLocked.isChecked());
+            RotationService.apply(this, Modes.current(this));
+        });
+        root.addView(flipWhenLocked);
+        root.addView(text("안드로이드 회전 잠금이 켜져 있으면 이 앱은 쉽니다. "
+                + "위 옵션을 켜면 잠금 중에도 거꾸로 들었을 때만 180° 뒤집힙니다."));
         root.addView(text("잠금이 풀려 있을 때만 적용되고, 폰을 다시 켜도 유지됩니다. "
                 + "이제 앱을 닫아도 됩니다.\n\n빠른 설정창 편집에서 '180° 자동 회전' 버튼을 "
                 + "추가하면 앱을 열지 않고 켜고 끌 수 있습니다."));
@@ -100,6 +115,8 @@ public class MainActivity extends Activity
     private void refresh() {
         boolean allowed = Settings.canDrawOverlays(this);
         permissionBox.setVisibility(allowed ? View.GONE : View.VISIBLE);
+        flipWhenLocked.setEnabled(allowed);
+        flipWhenLocked.setChecked(Modes.flipWhenLocked(this));
         int current = Modes.current(this);
         for (int i = 0; i < Modes.VALUES.length; i++) {
             RadioButton b = (RadioButton) group.getChildAt(i);

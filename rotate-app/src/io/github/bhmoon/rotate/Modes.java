@@ -2,6 +2,7 @@ package io.github.bhmoon.rotate;
 
 import android.content.Context;
 import android.content.pm.ActivityInfo;
+import android.provider.Settings;
 
 /** The selectable orientations and the currently saved choice. */
 final class Modes {
@@ -37,6 +38,23 @@ final class Modes {
 
     static int current(Context c) {
         return c.getSharedPreferences("rotate", Context.MODE_PRIVATE).getInt("mode", AUTO);
+    }
+
+    /** True when Android's own rotation lock is on (auto-rotate is off). */
+    static boolean systemLocked(Context c) {
+        return Settings.System.getInt(c.getContentResolver(),
+                Settings.System.ACCELEROMETER_ROTATION, 1) == 0;
+    }
+
+    /** Whether the 180-degree flip should still work while Android's rotation lock is on. */
+    static boolean flipWhenLocked(Context c) {
+        return c.getSharedPreferences("rotate", Context.MODE_PRIVATE)
+                .getBoolean("flipWhenLocked", false);
+    }
+
+    static void saveFlipWhenLocked(Context c, boolean on) {
+        c.getSharedPreferences("rotate", Context.MODE_PRIVATE).edit()
+                .putBoolean("flipWhenLocked", on).apply();
     }
 
     static void save(Context c, int mode) {
