@@ -44,7 +44,7 @@ public class RotationService extends Service {
     private static final String STATE = "state";
     private static final String BEFORE_FLIP = "rotationBeforeFlip";
     private static final long SETTLE_MS = 300;
-    private static final long CHECK_MS = 1000;
+    private static final long CHECK_MS = 2000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private View overlay;
@@ -52,6 +52,7 @@ public class RotationService extends Service {
     private boolean tracking;
     private boolean upsideDown;
     private boolean pendingUpsideDown;
+    private boolean flippedBySetting;
     private boolean useOverlay;
 
     private final Runnable applyTilt = () -> {
@@ -59,10 +60,26 @@ public class RotationService extends Service {
         update();
     };
 
+    /** Catches the screen leaving 180 degrees later, while the phone is still upside down. */
+    private final DisplayManager.DisplayListener displayListener =
+            new DisplayManager.DisplayListener() {
+        @Override
+        public void onDisplayAdded(int id) {}
+
+        @Override
+        public void onDisplayRemoved(int id) {}
+
+        @Override
+        public void onDisplayChanged(int id) {
+            if (id == Display.DEFAULT_DISPLAY && flippedBySetting) scheduleCheck();
+        }
+    };
+
     /** Runs shortly after the locked rotation was changed, to see if the screen followed. */
     private final Runnable checkFlip = () -> {
         Display d = getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         if (d.getRotation() != Surface.ROTATION_180) {
+            flippedBySetting = false;
             useOverlay = true;
             update();
         }
@@ -99,6 +116,7 @@ public class RotationService extends Service {
         getContentResolver().registerContentObserver(
                 Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION),
                 false, lockSetting);
+        getSystemService(DisplayManager.class).registerDisplayListener(displayListener, handler);
         tilt = new OrientationEventListener(this) {
             @Override
             public void onOrientationChanged(int degrees) {
@@ -148,8 +166,8 @@ public class RotationService extends Service {
             if (Settings.System.canWrite(this) && !useOverlay) {
                 hide();
                 flipLockedRotation();
-                handler.removeCallbacks(checkFlip);
-                handler.postDelayed(checkFlip, CHECK_MS);
+                flippedBySetting = true;
+                scheduleCheck();
             } else {
                 show(Modes.FLIPPED);
             }
@@ -159,7 +177,13 @@ public class RotationService extends Service {
         }
     }
 
+    private void scheduleCheck() {
+        handler.removeCallbacks(checkFlip);
+        handler.postDelayed(checkFlip, CHECK_MS);
+    }
+
     private void endFlip() {
+        flippedBySetting = false;
         handler.removeCallbacks(checkFlip);
         useOverlay = false;
         restoreLockedRotation();
@@ -279,6 +303,7 @@ public class RotationService extends Service {
     public void onDestroy() {
         unregisterReceiver(lockReceiver);
         getContentResolver().unregisterContentObserver(lockSetting);
+        getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
         track(false);
         endFlip();
         hide();
