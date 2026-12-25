@@ -10,6 +10,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.database.ContentObserver;
 import android.graphics.PixelFormat;
 import android.os.Handler;
@@ -18,6 +19,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.OrientationEventListener;
+import android.view.Surface;
 import android.view.View;
 import android.view.WindowManager;
 
@@ -28,12 +30,16 @@ import android.view.WindowManager;
  *
  * Android's rotation lock wins: while it is on there is no overlay, unless the
  * user allowed the 180-degree flip, in which case the tilt is tracked here and
- * the overlay exists only while the phone is held upside down.
+ * the flip is applied only while the phone is held upside down. With permission
+ * to modify system settings that flip changes the locked rotation itself, which
+ * avoids the overlay and the "displaying over other apps" notification.
  */
 public class RotationService extends Service {
     private static final String CHANNEL = "rotation";
     private static final String EXTRA_MODE = "mode";
 
+    private static final String STATE = "state";
+    private static final String BEFORE_FLIP = "rotationBeforeFlip";
     private static final long SETTLE_MS = 300;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -62,6 +68,7 @@ public class RotationService extends Service {
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
                 track(false);
                 hide();
+                restoreLockedRotation();
             } else {
                 update();
             }
@@ -121,12 +128,48 @@ public class RotationService extends Service {
         track(flipAllowed && mode != Modes.FLIPPED);
 
         if (active && !locked) {
+            restoreLockedRotation();
             show(mode);
         } else if (flipAllowed && (mode == Modes.FLIPPED || upsideDown)) {
-            show(Modes.FLIPPED);
+            if (Settings.System.canWrite(this)) {
+                hide();
+                flipLockedRotation();
+            } else {
+                show(Modes.FLIPPED);
+            }
         } else {
             hide();
+            restoreLockedRotation();
         }
+    }
+
+    private int lockedRotation() {
+        return Settings.System.getInt(getContentResolver(),
+                Settings.System.USER_ROTATION, Surface.ROTATION_0);
+    }
+
+    /** Turns the locked rotation to 180 and remembers the old value, even across restarts. */
+    private void flipLockedRotation() {
+        SharedPreferences p = getSharedPreferences(STATE, MODE_PRIVATE);
+        int now = lockedRotation();
+        if (!p.contains(BEFORE_FLIP)) {
+            p.edit().putInt(BEFORE_FLIP,
+                    now == Surface.ROTATION_180 ? Surface.ROTATION_0 : now).commit();
+        }
+        if (now != Surface.ROTATION_180) {
+            Settings.System.putInt(getContentResolver(),
+                    Settings.System.USER_ROTATION, Surface.ROTATION_180);
+        }
+    }
+
+    private void restoreLockedRotation() {
+        SharedPreferences p = getSharedPreferences(STATE, MODE_PRIVATE);
+        if (!p.contains(BEFORE_FLIP) || !Settings.System.canWrite(this)) return;
+        if (lockedRotation() == Surface.ROTATION_180) {
+            Settings.System.putInt(getContentResolver(), Settings.System.USER_ROTATION,
+                    p.getInt(BEFORE_FLIP, Surface.ROTATION_0));
+        }
+        p.edit().remove(BEFORE_FLIP).apply();
     }
 
     private void track(boolean on) {
@@ -216,6 +259,7 @@ public class RotationService extends Service {
         getContentResolver().unregisterContentObserver(lockSetting);
         track(false);
         hide();
+        restoreLockedRotation();
         super.onDestroy();
     }
 

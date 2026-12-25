@@ -23,6 +23,7 @@ public class MainActivity extends Activity
     private RadioGroup group;
     private View permissionBox;
     private CheckBox flipWhenLocked;
+    private View quietBox;
     private SharedPreferences prefs;
 
     @Override
@@ -71,8 +72,22 @@ public class MainActivity extends Activity
         flipWhenLocked.setOnClickListener(v -> {
             Modes.saveFlipWhenLocked(this, flipWhenLocked.isChecked());
             RotationService.apply(this, Modes.current(this));
+            refresh();
         });
         root.addView(flipWhenLocked);
+
+        LinearLayout quiet = new LinearLayout(this);
+        quiet.setOrientation(LinearLayout.VERTICAL);
+        quiet.addView(text("'시스템 설정 변경'을 허용하면 회전 잠금 중에 "
+                + "'다른 앱 위에 표시됨' 알림이 나오지 않습니다."));
+        Button quietButton = new Button(this);
+        quietButton.setText("알림 안 나오게 하기");
+        quietButton.setOnClickListener(v -> startActivity(new Intent(
+                Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                Uri.parse("package:" + getPackageName()))));
+        quiet.addView(quietButton);
+        quietBox = quiet;
+        root.addView(quiet);
         root.addView(text("안드로이드 회전 잠금이 켜져 있으면 이 앱은 쉽니다. "
                 + "위 옵션을 켜면 잠금 중에도 거꾸로 들었을 때만 180° 뒤집힙니다."));
         root.addView(text("잠금이 풀려 있을 때만 적용되고, 폰을 다시 켜도 유지됩니다. "
@@ -117,6 +132,8 @@ public class MainActivity extends Activity
         permissionBox.setVisibility(allowed ? View.GONE : View.VISIBLE);
         flipWhenLocked.setEnabled(allowed);
         flipWhenLocked.setChecked(Modes.flipWhenLocked(this));
+        quietBox.setVisibility(allowed && Modes.flipWhenLocked(this)
+                && !Settings.System.canWrite(this) ? View.VISIBLE : View.GONE);
         int current = Modes.current(this);
         for (int i = 0; i < Modes.VALUES.length; i++) {
             RadioButton b = (RadioButton) group.getChildAt(i);
